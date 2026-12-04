@@ -27,7 +27,7 @@
 // the program reports success. The gate is 1 to 200 UTF-8 characters, not
 // only whitespace, and the task caps the sentence at 30 words.
 
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const LINE =
@@ -50,10 +50,25 @@ if (LINE.includes('\n') || LINE.includes('\r')) {
 if (LINE.trimEnd() !== LINE) {
   throw new Error('entry line must not end with whitespace');
 }
+// Valid UTF-8: a round-trip through the encoder must return the line
+// unchanged, so no replacement characters can sneak into the entry.
+if (Buffer.from(LINE, 'utf8').toString('utf8') !== LINE) {
+  throw new Error('entry line must be valid UTF-8');
+}
 
 const target = join(out, 'entry.txt');
-writeFileSync(target, LINE + '\n', 'utf8');
-chmodSync(target, 0o644);
+// Write atomically: complete the file under a temp name in the same
+// directory, then rename over the target, so a crash or a killed run
+// can never leave a half-written entry.txt behind.
+const tmp = join(out, `.entry.txt.${process.pid}.tmp`);
+try {
+  writeFileSync(tmp, LINE + '\n', 'utf8');
+  chmodSync(tmp, 0o644);
+  renameSync(tmp, target);
+} catch (err) {
+  rmSync(tmp, { force: true });
+  throw err;
+}
 
 // Read it back and verify: exact content, one line, within the gate.
 // Check the raw bytes too, so a stray character or a missing newline
